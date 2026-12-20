@@ -16,6 +16,7 @@ var redis = builder.AddRedis("redis")
     .WithLifetime(ContainerLifetime.Persistent);
 #pragma warning restore ASPIRECERTIFICATES001
 var redisPassword = redis.Resource.PasswordParameter!;
+WithContainerNetworkUrl(redis);
 
 var misp = builder.AddDockerfile("misp", "build/aspire")
     .WithBindMount(".", "/var/www/MISP")
@@ -42,6 +43,7 @@ if (dbEngine == "postgres")
     var postgres = builder.AddPostgres("postgres")
         .WithDataVolume()
         .WithLifetime(ContainerLifetime.Persistent);
+    WithContainerNetworkUrl(postgres);
     var postgresMisp = postgres.AddDatabase("misp-postgres", "misp");
 
     misp.WithEnvironment("MISP_DB_HOST", postgres.Resource.Host)
@@ -60,6 +62,7 @@ else
             "--collation-server=utf8mb4_unicode_ci")
         .WithDataVolume()
         .WithLifetime(ContainerLifetime.Persistent);
+    WithContainerNetworkUrl(mariadb);
     var mariadbMisp = mariadb.AddDatabase("misp-mariadb", "misp");
 
     misp.WithEnvironment("MISP_DB_HOST", mariadb.Resource.Host)
@@ -71,3 +74,28 @@ else
 }
 
 builder.Build().Run();
+
+// The dashboard attributes a span to a resource by matching the span's peer
+// address against the resource's URLs; MISP uses the container network address
+static IResourceBuilder<T> WithContainerNetworkUrl<T>(
+    IResourceBuilder<T> resource) where T : IResourceWithEndpoints =>
+    resource.WithUrls(context =>
+    {
+        var endpoint = context.GetEndpoint(
+            "tcp", KnownNetworkIdentifiers.DefaultAspireContainerNetwork);
+        if (endpoint is not { IsAllocated: true })
+        {
+            return;
+        }
+        var url = $"tcp://{endpoint.Host}:{endpoint.Port}";
+        if (context.Urls.Any(u => u.Url == url))
+        {
+            return;
+        }
+        context.Urls.Add(new ResourceUrlAnnotation
+        {
+            Url = url,
+            DisplayText = "container network",
+            DisplayLocation = UrlDisplayLocation.DetailsOnly,
+        });
+    });
