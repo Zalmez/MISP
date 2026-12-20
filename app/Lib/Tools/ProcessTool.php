@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/TraceTool.php';
+
 class ProcessException extends Exception
 {
     /** @var string */
@@ -55,18 +57,23 @@ class ProcessTool
         if ($logToFile) {
             self::logMessage('Running command ' . implode(' ', $command));
         }
-        if (version_compare(phpversion(), '7.4.0', '<')) {
-            $temp = [];
-            foreach ($command as $k => $part) {
-                if ($k >= 1) {
-                    $part = escapeshellarg($part);
+        $previous = TraceTool::exportContext();
+        try {
+            if (version_compare(phpversion(), '7.4.0', '<')) {
+                $temp = [];
+                foreach ($command as $k => $part) {
+                    if ($k >= 1) {
+                        $part = escapeshellarg($part);
+                    }
+                    $temp[] = $part;
                 }
-                $temp[] = $part;
+                $command_stringified = implode(' ', $temp);
+                $process = proc_open($command_stringified, $descriptorSpec, $pipes, $cwd);
+            } else {
+                $process = proc_open($command, $descriptorSpec, $pipes, $cwd);
             }
-            $command_stringified = implode(' ', $temp);
-            $process = proc_open($command_stringified, $descriptorSpec, $pipes, $cwd);
-        } else {
-            $process = proc_open($command, $descriptorSpec, $pipes, $cwd);
+        } finally {
+            TraceTool::restoreEnvironment($previous);
         }
         if (!$process) {
             $commandForException = self::commandFormat($command);

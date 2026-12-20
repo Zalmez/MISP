@@ -55,7 +55,9 @@
         "ext-curl": "For faster fetching data from remote servers and feeds",
         "elasticsearch/elasticsearch": "For logging to elasticsearch",
         "aws/aws-sdk-php": "To upload samples to S3",
-        "jakub-onderka/openid-connect-php": "To enable OIDC authentication"
+        "jakub-onderka/openid-connect-php": "To enable OIDC authentication",
+        "ext-opentelemetry": "To trace SQL statements with the OpenTelemetry plugin",
+        "open-telemetry/sdk": "To export traces, logs and metrics with the OpenTelemetry plugin"
     },
     "config": {
         "vendor-dir": "Vendor",

@@ -1,6 +1,7 @@
 <?php
 App::uses('HttpSocketExtended', 'Tools');
 App::uses('DecompressTool', 'Tools');
+require_once __DIR__ . '/TraceTool.php';
 
 class CurlClient extends HttpSocketExtended
 {
@@ -322,6 +323,98 @@ class CurlClient extends HttpSocketExtended
      */
     private function internalRequest($method, $url, $query, $request, $redirectsFollowed = 0)
     {
+        $redirect = null;
+        $send = TraceTool::enabled() ? 'tracedRequest' : 'sendRequest';
+        $response = $this->$send(
+            $method,
+            $url,
+            $query,
+            $request,
+            $redirectsFollowed,
+            $redirect
+        );
+        if ($redirect === null) {
+            return $response;
+        }
+        // The Location already carries its own query string, so the
+        // original query must not be appended a second time.
+        return $this->internalRequest(
+            $method,
+            $redirect,
+            [],
+            $request,
+            $redirectsFollowed + 1
+        );
+    }
+
+    /**
+     * One client span for each request sent, a followed redirect included.
+     */
+    private function tracedRequest(
+        $method,
+        $url,
+        $query,
+        $request,
+        $redirectsFollowed,
+        &$redirect
+    ) {
+        $attributes = [
+            'http.request.method' => $method,
+            'url.full' => TraceTool::redactUrl((string)$url),
+            'server.address' => (string)parse_url((string)$url, PHP_URL_HOST),
+        ];
+        if ($redirectsFollowed > 0) {
+            $attributes['http.request.resend_count'] = $redirectsFollowed;
+        }
+        $endSpan = TraceTool::start($method, 'client', $attributes);
+        $header = $request['header'] ?? [];
+        foreach (array_keys($header) as $name) {
+            $lower = strtolower((string)$name);
+            if ($lower === 'traceparent' || $lower === 'tracestate') {
+                unset($header[$name]);
+            }
+        }
+        $request['header'] = TraceTool::carrier() + $header;
+        try {
+            $response = $this->sendRequest(
+                $method,
+                $url,
+                $query,
+                $request,
+                $redirectsFollowed,
+                $redirect
+            );
+        } catch (Throwable $e) {
+            $endSpan([], $e);
+            throw $e;
+        }
+        $code = (int)$response->code;
+        $attributes = ['http.response.status_code' => $code];
+        if ($code >= 400) {
+            $attributes['error.type'] = (string)$code;
+        }
+        $endSpan($attributes, $code >= 400 ? '' : null);
+        return $response;
+    }
+
+    /**
+     * @param string $method
+     * @param string $url
+     * @param array|string $query
+     * @param array $request
+     * @param int $redirectsFollowed
+     * @param string|null $redirect Set to the validated target the caller
+     *                              has to request next
+     * @return HttpSocketResponseExtended
+     */
+    private function sendRequest(
+        $method,
+        $url,
+        $query,
+        $request,
+        $redirectsFollowed,
+        &$redirect = null
+    ) {
         if (empty($url)) {
             throw new InvalidArgumentException("No URL provided.");
         }
@@ -463,9 +556,7 @@ class CurlClient extends HttpSocketExtended
                 if (call_user_func($this->redirectValidator, $url, $target, $this) === false) {
                     throw new SocketException("Refused to follow the redirect from $url to $target.");
                 }
-                // The Location already carries its own query string, so the
-                // original query must not be appended a second time.
-                return $this->internalRequest($method, $target, [], $request, $redirectsFollowed + 1);
+                $redirect = $target;
             }
         }
 

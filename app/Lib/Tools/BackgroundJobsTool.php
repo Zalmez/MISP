@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 App::uses('Worker', 'Tools/BackgroundJobs');
 App::uses('BackgroundJob', 'Tools/BackgroundJobs');
+require_once __DIR__ . '/TraceTool.php';
 
 /**
  * BackgroundJobs Tool
@@ -231,6 +232,10 @@ class BackgroundJobsTool
 
         if ($jobId) {
             $metadata['job_id'] = $jobId;
+        }
+        $trace = TraceTool::carrier();
+        if ($trace) {
+            $metadata['trace'] = $trace;
         }
         $backgroundJob = new BackgroundJob(
             [
