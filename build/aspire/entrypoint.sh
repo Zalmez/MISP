@@ -10,6 +10,15 @@ cake() {
     runuser -u www-data -- php -q "$APP/Console/cake.php" -working "$APP" "$@"
 }
 
+# Aspire's development certificate secures the dashboard's OTLP endpoint;
+# PHP's curl reads the system bundle only, not SSL_CERT_DIR
+if [ -d /usr/lib/ssl/aspire/certs ]; then
+    for pem in /usr/lib/ssl/aspire/certs/*.pem; do
+        cp "$pem" "/usr/local/share/ca-certificates/$(basename "$pem" .pem).crt"
+    done
+    update-ca-certificates > /dev/null
+fi
+
 for f in bootstrap core config; do
     [ -f "$APP/Config/$f.php" ] \
         || cp "$APP/Config/$f.default.php" "$APP/Config/$f.php"

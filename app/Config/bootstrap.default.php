@@ -197,5 +197,10 @@ CakeLog::config('error', array(
 	'file' => 'error',
 ));
 
+// Traces, logs and metrics over OTLP, when the OpenTelemetry SDK is installed and switched on
+if (getenv('OTEL_PHP_AUTOLOAD_ENABLED') === 'true') {
+	CakePlugin::load('OpenTelemetry', array('bootstrap' => true));
+}
+
 // Enable the additional exception logging for certain failures (timeouts, out of memory, etc)
 Configure::write('Exception.renderer', 'AppExceptionRenderer');

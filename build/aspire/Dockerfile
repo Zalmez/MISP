@@ -13,7 +13,28 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && install-php-extensions \
         pdo_mysql pdo_pgsql redis gd apcu bcmath intl zip pcntl sockets \
-        opcache
+        opcache opentelemetry protobuf
+
+# Tracing lives outside the checkout, so MISP's composer.json stays as it is.
+# No Guzzle: a second copy mixes with the one in app/Vendor and breaks. No curl
+# instrumentation: it traces the exports themselves.
+RUN mkdir -p /opt/otel && cd /opt/otel \
+    && export COMPOSER_ALLOW_SUPERUSER=1 \
+    && composer init --no-interaction --name misp/aspire-otel \
+    && composer config allow-plugins.php-http/discovery true \
+    && composer config allow-plugins.tbachert/spi true \
+    && composer require --no-interaction --no-progress \
+        open-telemetry/sdk open-telemetry/exporter-otlp \
+        open-telemetry/opentelemetry-auto-pdo \
+        symfony/http-client nyholm/psr7
+COPY otel-prepend.php /opt/otel/prepend.php
+
+ENV OTEL_PHP_AUTOLOAD_ENABLED=true \
+    OTEL_TRACES_EXPORTER=otlp \
+    OTEL_METRICS_EXPORTER=otlp \
+    OTEL_LOGS_EXPORTER=otlp \
+    OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta \
+    OTEL_PROPAGATORS=tracecontext,baggage
 
 RUN a2enmod rewrite \
     && sed -ri 's!/var/www/html!/var/www/MISP/app/webroot!g' \
@@ -24,6 +45,7 @@ RUN a2enmod rewrite \
         echo 'upload_max_filesize = 50M'; \
         echo 'post_max_size = 50M'; \
         echo 'opcache.revalidate_freq = 0'; \
+        echo 'auto_prepend_file = /opt/otel/prepend.php'; \
     } > /usr/local/etc/php/conf.d/misp.ini
 
 # Supervisor runs in this container, with the credentials from
