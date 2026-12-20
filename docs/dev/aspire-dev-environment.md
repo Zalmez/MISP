@@ -23,7 +23,7 @@ aspire stop
 
 The first start builds the image, runs `composer install` and fills the
 Python venv. `aspire stop` leaves Redis and the database running: they are
-persistent containers with their own data volumes.
+persistent containers, and the database has a data volume of its own.
 
 ## Database engine
 
@@ -80,12 +80,12 @@ part of `aspire logs misp`.
 What is exported, and what it contains, is described in
 `app/Plugin/OpenTelemetry/README.md`. Specific to this environment:
 
-- The dashboard works out which resource a database or Redis span went to
-  only once its UI has been opened in a browser. Until then `aspire otel
+- The dashboard works out which resource a database span went to only once
+  its UI has been opened in a browser. Until then `aspire otel
   spans` lists those spans without a destination.
 - A cake command is traced when a traced request started it, or with
   `MISP_OTEL_TRACE_CLI=1` in its environment.
-- The health check requests `/users/login` every few seconds; each one is a
-  trace.
+- The health check requests `/users/login` about every 30 seconds; each
+  one is a trace.
 - Every SQL statement is a span that carries the statement in full. The
   dashboard keeps what it receives under `~/.aspire/dashboard/runs`.
