@@ -35,6 +35,12 @@ abstract class AppShell extends Shell
     /** @var BackgroundJobsTool */
     private $BackgroundJobsTool;
 
+    /** @var Throwable|string|null Why the command failed */
+    private $failure;
+
+    /** @var bool */
+    private static $traceContinued = false;
+
     public function initialize()
     {
         if (PHP_VERSION_ID < 80000) {
@@ -65,6 +71,11 @@ abstract class AppShell extends Shell
      */
     private function continueTrace()
     {
+        // A shell dispatched by another shell is part of the same command
+        if (self::$traceContinued) {
+            return;
+        }
+        self::$traceContinued = true;
         $parent = TraceTool::inheritedCarrier();
         if (!$parent) {
             return;
@@ -76,9 +87,58 @@ abstract class AppShell extends Shell
             $jobId === false ? [] : ['misp.background_job.id' => $jobId],
             $parent
         );
-        register_shutdown_function(function () use ($endSpan) {
-            $endSpan([], null, trim('cake ' . $this->name . ' ' . $this->command));
-        });
+        $end = function ($error = null) use (&$endSpan) {
+            if ($endSpan === null) {
+                return;
+            }
+            $name = trim('cake ' . $this->name . ' ' . $this->command);
+            $endSpan([], $error ?? $this->failure, $name);
+            $endSpan = null;
+        };
+        register_shutdown_function($end);
+
+        // After a fatal error the console error handler exits, and the
+        // shutdown functions registered after CakePHP's never run
+        $onFatal = Configure::read('Error.consoleHandler');
+        if (!is_callable($onFatal)) {
+            return;
+        }
+        Configure::write(
+            'Error.consoleHandler',
+            function ($code, $description, ...$rest) use ($onFatal, $end) {
+                $end((string)$description);
+                TraceTool::flush();
+                return call_user_func($onFatal, $code, $description, ...$rest);
+            }
+        );
+    }
+
+    public function runCommand($command, $argv)
+    {
+        try {
+            $result = parent::runCommand($command, $argv);
+        } catch (Throwable $e) {
+            $this->failure = $e;
+            throw $e;
+        }
+        if ($result === false) {
+            $this->failure = 'The command returned false';
+        }
+        return $result;
+    }
+
+    public function error($title, $message = null)
+    {
+        $this->failure = (string)$title;
+        return parent::error($title, $message);
+    }
+
+    protected function _stop($status = 0)
+    {
+        if ($status !== 0 && $this->failure === null) {
+            $this->failure = 'Exit status ' . $status;
+        }
+        parent::_stop($status);
     }
 
     public function perform()

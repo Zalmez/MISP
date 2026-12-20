@@ -103,7 +103,8 @@ class TraceTool
      * @param array|null $parent Carrier of a remote parent, instead of the
      *                           current span
      * @return callable Ends the span: fn(array $attributes = [],
-     *                  ?Throwable $error = null, ?string $name = null)
+     *                  Throwable|string|null $error = null,
+     *                  ?string $name = null)
      */
     public static function start($name, $kind = 'internal', array $attributes = [], $parent = null)
     {
@@ -134,16 +135,41 @@ class TraceTool
             if ($name !== null) {
                 $span->updateName($name);
             }
-            if ($error !== null) {
+            if ($error instanceof Throwable) {
                 $span->recordException($error);
+                $error = $error->getMessage();
+            }
+            if ($error !== null) {
                 $span->setStatus(
                     \OpenTelemetry\API\Trace\StatusCode::STATUS_ERROR,
-                    $error->getMessage()
+                    (string)$error
                 );
             }
             $scope->detach();
             $span->end();
         };
+    }
+
+    /**
+     * Exports what is queued, for a process that will not reach the
+     * exporter's own shutdown function.
+     *
+     * @return void
+     */
+    public static function flush()
+    {
+        if (!self::enabled()) {
+            return;
+        }
+        $providers = [
+            \OpenTelemetry\API\Globals::tracerProvider(),
+            \OpenTelemetry\API\Globals::loggerProvider(),
+        ];
+        foreach ($providers as $provider) {
+            if (method_exists($provider, 'forceFlush')) {
+                $provider->forceFlush();
+            }
+        }
     }
 
     /**
