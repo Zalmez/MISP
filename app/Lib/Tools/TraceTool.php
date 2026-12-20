@@ -49,13 +49,34 @@ class TraceTool
     }
 
     /**
-     * @return array|null Environment of a child process that continues the
-     *                    current trace; null leaves the environment as it is
+     * Puts the context of the current span in the environment of this
+     * process, for the child process started next to continue the trace.
+     *
+     * @return array The values it replaced, for restoreEnvironment()
      */
-    public static function childEnvironment()
+    public static function exportContext()
     {
         $trace = self::environment(self::carrier());
-        return $trace ? array_merge(getenv(), $trace) : null;
+        if (!$trace || !function_exists('putenv')) {
+            return [];
+        }
+        $previous = [];
+        foreach ($trace + ['TRACESTATE' => null] as $name => $value) {
+            $previous[$name] = getenv($name, true);
+            putenv($value === null ? $name : "$name=$value");
+        }
+        return $previous;
+    }
+
+    /**
+     * @param array $previous
+     * @return void
+     */
+    public static function restoreEnvironment(array $previous)
+    {
+        foreach ($previous as $name => $value) {
+            putenv($value === false ? $name : "$name=$value");
+        }
     }
 
     /**

@@ -13,6 +13,12 @@ class TraceToolTest extends TestCase
 {
     const TRACEPARENT = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
 
+    protected function setUp(): void
+    {
+        putenv('TRACEPARENT');
+        putenv('TRACESTATE');
+    }
+
     protected function tearDown(): void
     {
         putenv('TRACEPARENT');
@@ -46,6 +52,20 @@ class TraceToolTest extends TestCase
         );
     }
 
+    public function testRestoreEnvironmentPutsBackWhatWasThere(): void
+    {
+        putenv('TRACEPARENT=' . self::TRACEPARENT);
+        putenv('TRACESTATE=other=1');
+
+        TraceTool::restoreEnvironment([
+            'TRACEPARENT' => 'before',
+            'TRACESTATE' => false,
+        ]);
+
+        $this->assertSame('before', getenv('TRACEPARENT'));
+        $this->assertFalse(getenv('TRACESTATE'));
+    }
+
     public function testRedactUrlDropsCredentialsAndQuery(): void
     {
         $this->assertSame(
@@ -63,7 +83,10 @@ class TraceToolTest extends TestCase
         }
 
         $this->assertSame([], TraceTool::carrier());
-        $this->assertNull(TraceTool::childEnvironment());
+        putenv('TRACEPARENT=' . self::TRACEPARENT);
+        $previous = TraceTool::exportContext();
+        $this->assertSame([], $previous);
+        $this->assertSame(self::TRACEPARENT, getenv('TRACEPARENT'));
         $endSpan = TraceTool::start('test', 'client', ['a' => 'b']);
         $endSpan(['c' => 'd'], new RuntimeException('ignored'));
     }

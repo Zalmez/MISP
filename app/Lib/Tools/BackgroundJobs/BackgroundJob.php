@@ -77,15 +77,6 @@ class BackgroundJob implements JsonSerializable
             2 => ["pipe", "w"], // stderr
         ];
 
-        $trace = $this->metadata['trace'] ?? [];
-        // On top of the worker's environment, which carries the settings
-        // given as MISP_SETTING_* variables
-        $environment = array_merge(
-            getenv(),
-            TraceTool::environment(is_array($trace) ? $trace : []),
-            ['BACKGROUND_JOB_ID' => $this->id]
-        );
-
         $process = proc_open(
             array_merge(
                 [
@@ -97,7 +88,7 @@ class BackgroundJob implements JsonSerializable
             $descriptorSpec,
             $pipes,
             null,
-            $environment
+            $this->environment()
         );
 
         $this->pool($process, $pipes, $runningCallback);
@@ -112,6 +103,26 @@ class BackgroundJob implements JsonSerializable
         } else {
             $this->setStatus(BackgroundJob::STATUS_FAILED);
         }
+    }
+
+    /**
+     * The worker's environment, which carries the settings given as
+     * MISP_SETTING_* variables, with the trace context of this job in place
+     * of the worker's own. A variable with an empty value is not passed on:
+     * proc_open() leaves those out.
+     *
+     * @return array
+     */
+    public function environment(): array
+    {
+        $trace = $this->metadata['trace'] ?? [];
+        $environment = getenv();
+        unset($environment['TRACEPARENT'], $environment['TRACESTATE']);
+        return array_merge(
+            $environment,
+            TraceTool::environment(is_array($trace) ? $trace : []),
+            ['BACKGROUND_JOB_ID' => $this->id]
+        );
     }
 
     /**
