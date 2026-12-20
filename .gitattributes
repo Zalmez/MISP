@@ -1,3 +1,5 @@
 # Run inside Linux containers from a Windows checkout too
 app/Console/cake text eol=lf
 *.sh text eol=lf
+# Compared byte for byte with offsets kept next to them
+app/Test/MispQL/** text eol=lf
