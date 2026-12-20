@@ -7,25 +7,54 @@ VENV=/opt/misp-venv
 
 # Not app/Console/cake: a Windows checkout gives that script CRLF endings
 cake() {
-    runuser -u www-data -- php -q "$APP/Console/cake.php" -working "$APP" "$@"
+    runuser -u www-data -- env HOME=/var/www/.home \
+        php -q "$APP/Console/cake.php" -working "$APP" "$@"
 }
 
 # Aspire's development certificate secures the dashboard's OTLP endpoint;
 # PHP's curl reads the system bundle only, not SSL_CERT_DIR
 if [ -d /usr/lib/ssl/aspire/certs ]; then
     for pem in /usr/lib/ssl/aspire/certs/*.pem; do
+        [ -e "$pem" ] || continue
         cp "$pem" "/usr/local/share/ca-certificates/$(basename "$pem" .pem).crt"
     done
     update-ca-certificates > /dev/null
+fi
+
+if [ ! -d "$APP/Lib/cakephp/lib" ]; then
+    echo "[misp] ERROR: the git submodules are missing; run" \
+        "'git submodule update --init --recursive' in the checkout" >&2
+    exit 1
 fi
 
 for f in bootstrap core config; do
     [ -f "$APP/Config/$f.php" ] \
         || cp "$APP/Config/$f.default.php" "$APP/Config/$f.php"
 done
-[ -f "$APP/Config/database.php" ] \
-    || cp /usr/local/share/misp/database.php "$APP/Config/database.php"
-mkdir -p "$APP/tmp/logs"
+# MISP saves its settings into config.php as www-data
+chown www-data:www-data "$APP/Config/config.php"
+if [ ! -f "$APP/Config/database.php" ]; then
+    cp /usr/local/share/misp/database.php "$APP/Config/database.php"
+elif ! cmp -s /usr/local/share/misp/database.php "$APP/Config/database.php"
+then
+    echo "[misp] WARNING: app/Config/database.php is not" \
+        "build/aspire/database.php; MISP connects with what that file" \
+        "says, not with MISP_DB_*"
+fi
+if [ -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] \
+    && ! grep -q "CakePlugin::load('OpenTelemetry'" "$APP/Config/bootstrap.php"
+then
+    echo "[misp] WARNING: app/Config/bootstrap.php does not load the" \
+        "OpenTelemetry plugin, so every SQL statement becomes a trace of" \
+        "its own. Copy the block from bootstrap.default.php"
+fi
+
+# app/tmp is a tmpfs: appends from several processes lose lines on a
+# Windows bind mount
+mkdir -p "$APP"/tmp/{logs,sessions,files,yara,cached_exports/rpz} \
+    "$APP"/tmp/cache/{models,persistent,views,feeds,ingest,browscap}
+touch "$APP/tmp/logs/error.log" "$APP/tmp/logs/debug.log"
+chown -R www-data:www-data "$APP/tmp"
 
 if [ ! -f "$APP/Vendor/autoload.php" ]; then
     echo "[misp] Installing PHP dependencies"
@@ -33,11 +62,12 @@ if [ ! -f "$APP/Vendor/autoload.php" ]; then
         composer install --no-interaction --no-progress)
 fi
 
-if [ ! -f "$VENV/.installed" ]; then
+requirements=$(sha256sum "$MISP/requirements.txt" | cut -d' ' -f1)
+if [ "$(cat "$VENV/.installed" 2>/dev/null)" != "$requirements" ]; then
     echo "[misp] Installing Python dependencies"
     python3 -m venv "$VENV"
     if "$VENV/bin/pip" install --no-cache-dir -r "$MISP/requirements.txt"; then
-        touch "$VENV/.installed"
+        echo "$requirements" > "$VENV/.installed"
     else
         echo "[misp] WARNING: Python dependencies failed to install"
     fi
@@ -53,6 +83,8 @@ if [ "${MISP_DB_ENGINE:-}" = "postgres" ]; then
         [ "$(sql -tAc "SELECT to_regclass('public.admin_settings') IS NOT NULL")" = "t" ]
     }
     load_baseline() { sql -q -f "$MISP/INSTALL/POSTGRESQL.sql"; }
+    # The baseline is loaded in one transaction
+    baseline_complete() { true; }
 else
     export MYSQL_PWD=$MISP_DB_PASSWORD
     sql() {
@@ -63,6 +95,11 @@ else
         [ -n "$(sql -N -e "SHOW TABLES LIKE 'admin_settings'")" ]
     }
     load_baseline() { sql < "$MISP/INSTALL/MARIADB.sql"; }
+    # The last statement of the baseline fills schema_migrations
+    baseline_complete() {
+        [ "$(sql -N -e 'SELECT COUNT(*) FROM schema_migrations' \
+            2>/dev/null || echo 0)" -gt 0 ]
+    }
 fi
 
 fresh=0
@@ -70,6 +107,10 @@ if ! has_schema; then
     echo "[misp] Empty database: loading the install baseline"
     load_baseline
     fresh=1
+elif ! baseline_complete; then
+    echo "[misp] ERROR: the database holds a partly loaded baseline." \
+        "Remove the data volume of the database and start again" >&2
+    exit 1
 fi
 
 cake Admin runUpdates
@@ -89,8 +130,11 @@ sed -e 's/\r$//' \
     > /etc/supervisor/conf.d/50-workers.conf
 rm -f /tmp/supervisor.sock /tmp/supervisord.pid
 touch /tmp/misp-workers.log /tmp/misp-workers-errors.log
-supervisord -c /etc/supervisord.conf -l /tmp/supervisord.log
-tail -n 0 -F /tmp/misp-workers.log /tmp/misp-workers-errors.log &
+HOME=/var/www/.home supervisord -c /etc/supervisord.conf \
+    -l /tmp/supervisord.log
+tail -n 0 -F /tmp/misp-workers.log /tmp/misp-workers-errors.log \
+    /tmp/supervisord.log "$APP/tmp/logs/error.log" \
+    "$APP/tmp/logs/debug.log" &
 
 rm -f /var/run/apache2/apache2.pid
 exec apache2-foreground

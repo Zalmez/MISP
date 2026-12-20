@@ -7,7 +7,13 @@
 var builder = DistributedApplication.CreateBuilder(args);
 
 // "mariadb" (default) or "postgres": the database MISP connects to
-var dbEngine = builder.Configuration["MISP_DB_ENGINE"] ?? "mariadb";
+var dbEngine = (builder.Configuration["MISP_DB_ENGINE"] ?? "mariadb")
+    .Trim().ToLowerInvariant();
+if (dbEngine is not ("mariadb" or "postgres"))
+{
+    throw new DistributedApplicationException(
+        $"MISP_DB_ENGINE must be 'mariadb' or 'postgres', got '{dbEngine}'");
+}
 
 // MISP speaks plain Redis
 #pragma warning disable ASPIRECERTIFICATES001
@@ -20,6 +26,8 @@ WithContainerNetworkUrl(redis);
 
 var misp = builder.AddDockerfile("misp", "build/aspire")
     .WithBindMount(".", "/var/www/MISP")
+    // Logs and caches written by several processes at once
+    .WithContainerRuntimeArgs("--tmpfs", "/var/www/MISP/app/tmp")
     .WithVolume("misp-venv", "/opt/misp-venv")
     .WithHttpEndpoint(targetPort: 80)
     .WithExternalHttpEndpoints()
@@ -27,6 +35,8 @@ var misp = builder.AddDockerfile("misp", "build/aspire")
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
     .WithEnvironment("MISP_DB_ENGINE", dbEngine)
     .WithEnvironment("MISP_DB_NAME", "misp")
+    // Nothing here receives mail
+    .WithEnvironment("MISP_SETTING_MISP__disable_emailing", "true")
     .WithEnvironment("MISP_SETTING_MISP__redis_host", redis.Resource.Host)
     .WithEnvironment("MISP_SETTING_MISP__redis_port", redis.Resource.Port)
     .WithEnvironment("MISP_SETTING_MISP__redis_password", redisPassword)
