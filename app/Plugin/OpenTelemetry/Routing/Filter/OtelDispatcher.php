@@ -13,6 +13,18 @@ use OpenTelemetry\Context\ScopeInterface;
  */
 class OtelDispatcher extends DispatcherFilter
 {
+    // The default boundaries of the SDK are meant for milliseconds
+    const DURATION_BUCKETS = [
+        0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2,
+        2.5, 5, 7.5, 10, 30, 60, 120, 300,
+    ];
+
+    // In MiB; PHP reports its peak memory in steps of 2 MiB
+    const MEMORY_BUCKETS = [
+        2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768,
+        1024, 1536, 2048,
+    ];
+
     public $priority = 1;
 
     public function beforeDispatch(CakeEvent $event)
@@ -72,12 +84,19 @@ class OtelDispatcher extends DispatcherFilter
         $meter->createHistogram(
             'http.server.request.duration',
             's',
-            'Duration of HTTP server requests'
+            'Duration of HTTP server requests',
+            ['ExplicitBucketBoundaries' => self::DURATION_BUCKETS]
         )->record(microtime(true) - $start, $attributes);
         $meter->createHistogram(
             'misp.request.memory.peak',
             'By',
-            'Peak memory allocated by PHP for a request'
+            'Peak memory allocated by PHP for a request',
+            ['ExplicitBucketBoundaries' => array_map(
+                static function ($mib) {
+                    return $mib * 1048576;
+                },
+                self::MEMORY_BUCKETS
+            )]
         )->record(memory_get_peak_usage(true), $attributes);
 
         $scope->detach();
