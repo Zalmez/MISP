@@ -15,14 +15,13 @@ RUN apt-get update \
         pdo_mysql pdo_pgsql redis gd apcu bcmath intl zip pcntl sockets \
         opcache opentelemetry protobuf \
     && git config --system --add safe.directory /var/www/MISP \
+    && git config --system --add safe.directory '/var/www/MISP/*' \
     && mkdir -p /var/www/.home && chown www-data:www-data /var/www/.home \
     && usermod -d /var/www/.home www-data \
     && echo 'export HOME=/var/www/.home' >> /etc/apache2/envvars
 
-# Tracing lives outside the checkout, so MISP's composer.json stays as it is.
-# No Guzzle: a second copy mixes with the one in app/Vendor and breaks. No curl
-# instrumentation: it traces the exports themselves. With register_argc_argv
-# on, the SDK would export the URL of each request as process.command.
+# Tracing lives outside the checkout. No Guzzle: a second copy mixes with the
+# one in app/Vendor. No curl instrumentation: it traces the exports themselves
 RUN mkdir -p /opt/otel && cd /opt/otel \
     && export COMPOSER_ALLOW_SUPERUSER=1 \
     && composer init --no-interaction --name misp/aspire-otel \
@@ -34,9 +33,8 @@ RUN mkdir -p /opt/otel && cd /opt/otel \
         'symfony/http-client:^7.4' 'nyholm/psr7:^1.8'
 COPY otel-prepend.php /opt/otel/prepend.php
 
-# The export runs at the end of each request, so it must not wait long for a
-# dashboard that is gone. The SQL of a statement is on the span that times
-# it, and the resources of this AppHost may continue each other's traces.
+# An export must not wait long for a dashboard that is gone, and the
+# resources of this AppHost may continue each other's traces
 ENV OTEL_PHP_AUTOLOAD_ENABLED=true \
     OTEL_TRACES_EXPORTER=otlp \
     OTEL_METRICS_EXPORTER=otlp \
@@ -58,6 +56,7 @@ RUN a2enmod rewrite \
         echo 'opcache.revalidate_freq = 0'; \
         echo 'error_reporting = E_ALL & ~E_DEPRECATED'; \
         echo 'zend.exception_ignore_args = On'; \
+        : 'On, the SDK exports the query string as process.command'; \
         echo 'register_argc_argv = Off'; \
         echo 'auto_prepend_file = /opt/otel/prepend.php'; \
     } > /usr/local/etc/php/conf.d/misp.ini

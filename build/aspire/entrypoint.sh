@@ -27,6 +27,13 @@ if [ ! -d "$APP/Lib/cakephp/lib" ]; then
     exit 1
 fi
 
+# On a Linux host the bind mount keeps the owner of the checkout: MISP
+# runs as that user, so it can write there
+owner=$(stat -c %u "$MISP")
+if [ "$owner" != 0 ] && [ "$owner" != "$(id -u www-data)" ]; then
+    usermod -o -u "$owner" www-data
+fi
+
 for f in bootstrap core config; do
     [ -f "$APP/Config/$f.php" ] \
         || cp "$APP/Config/$f.default.php" "$APP/Config/$f.php"
@@ -95,10 +102,16 @@ else
         [ -n "$(sql -N -e "SHOW TABLES LIKE 'admin_settings'")" ]
     }
     load_baseline() { sql < "$MISP/INSTALL/MARIADB.sql"; }
-    # The last statement of the baseline fills schema_migrations
+    # The last statement of the baseline fills schema_migrations; a
+    # database from before that table has db_version instead
     baseline_complete() {
-        [ "$(sql -N -e 'SELECT COUNT(*) FROM schema_migrations' \
-            2>/dev/null || echo 0)" -gt 0 ]
+        if [ -n "$(sql -N -e "SHOW TABLES LIKE 'schema_migrations'")" ]; then
+            [ "$(sql -N -e \
+                'SELECT COUNT(*) FROM schema_migrations')" -gt 0 ]
+        else
+            [ -n "$(sql -N -e \
+                "SELECT 1 FROM admin_settings WHERE setting = 'db_version'")" ]
+        fi
     }
 fi
 
