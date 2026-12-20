@@ -112,6 +112,41 @@ class TraceToolTest extends TestCase
         $this->assertSame('no url here', TraceTool::redactText('no url here'));
     }
 
+    public function testRedactTextDoesNotStopAtAQuote(): void
+    {
+        $this->assertSame(
+            "fetching https://host.example/feed.",
+            TraceTool::redactText(
+                "fetching https://host.example/feed?name=o'brien&key=SECRET."
+            )
+        );
+        $this->assertStringNotContainsString(
+            'ss@',
+            TraceTool::redactText('for "https://user:p"ss@host.example/a".')
+        );
+    }
+
+    public function testStackTraceStartsWhereTheErrorWasThrown(): void
+    {
+        $line = __LINE__ + 1;
+        $error = new RuntimeException('outer', 0, new LogicException(
+            'inner https://host.example/a?key=SECRET'
+        ));
+        $trace = TraceTool::stackTrace($error, 'redacted');
+        $lines = explode("\n", $trace);
+
+        $this->assertSame('RuntimeException: redacted', $lines[0]);
+        $this->assertStringContainsString(
+            __FUNCTION__ . '(' . basename(__FILE__) . ":$line)",
+            $lines[1]
+        );
+        $this->assertStringContainsString(
+            'Caused by: LogicException: inner https://host.example/a',
+            $trace
+        );
+        $this->assertStringNotContainsString('SECRET', $trace);
+    }
+
     public function testWithoutTheApiNothingIsTraced(): void
     {
         if (TraceTool::enabled()) {

@@ -36,7 +36,7 @@ abstract class AppShell extends Shell
     private $BackgroundJobsTool;
 
     /** @var Throwable|string|null Why the command failed */
-    private $failure;
+    private static $failure;
 
     /** @var bool */
     private static $traceContinued = false;
@@ -92,7 +92,7 @@ abstract class AppShell extends Shell
                 return;
             }
             $name = trim('cake ' . $this->name . ' ' . $this->command);
-            $endSpan([], $error ?? $this->failure, $name);
+            $endSpan([], $error ?? self::$failure, $name);
             $endSpan = null;
         };
         register_shutdown_function($end);
@@ -118,25 +118,25 @@ abstract class AppShell extends Shell
         try {
             $result = parent::runCommand($command, $argv);
         } catch (Throwable $e) {
-            $this->failure = $e;
+            self::$failure = $e;
             throw $e;
         }
-        if ($result === false) {
-            $this->failure = 'The command returned false';
-        }
+        // The outermost shell returns last; its result is the exit status
+        self::$failure = $result === false ?
+            'The command returned false' : null;
         return $result;
     }
 
     public function error($title, $message = null)
     {
-        $this->failure = (string)$title;
+        self::$failure = (string)$title;
         return parent::error($title, $message);
     }
 
     protected function _stop($status = 0)
     {
-        if ($status !== 0 && $this->failure === null) {
-            $this->failure = 'Exit status ' . $status;
+        if ($status !== 0 && self::$failure === null) {
+            self::$failure = 'Exit status ' . $status;
         }
         parent::_stop($status);
     }

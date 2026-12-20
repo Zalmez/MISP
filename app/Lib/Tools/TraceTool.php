@@ -158,6 +158,8 @@ class TraceTool
                 ]);
                 $span->setAttribute('error.type', get_class($error));
                 $error = $message;
+            } elseif ($error !== null) {
+                $error = self::redactText($error);
             }
             if ($error !== null) {
                 $span->setStatus(
@@ -223,9 +225,9 @@ class TraceTool
     public static function redactText($text)
     {
         return preg_replace_callback(
-            '~\bhttps?://[^\s"\'<>]+~i',
+            '~\bhttps?://\S+~i',
             static function (array $match) {
-                $url = rtrim($match[0], '.,;)');
+                $url = rtrim($match[0], '.,;:)]}>"\'');
                 return self::redactUrl($url)
                     . substr($match[0], strlen($url));
             },
@@ -249,20 +251,33 @@ class TraceTool
     }
 
     /**
-     * The stack trace the SDK records starts with the unredacted message.
+     * The stack trace the SDK records carries each message as it is.
      *
      * @param Throwable $error
      * @param string $message
      * @return string
      */
-    private static function stackTrace($error, $message)
+    public static function stackTrace($error, $message)
     {
         $trace = get_class($error) . ': ' . $message;
-        foreach ($error->getTrace() as $frame) {
+        // A frame names a function and the place it was called from
+        $file = $error->getFile();
+        $line = $error->getLine();
+        $frames = $error->getTrace();
+        $frames[] = ['function' => '{main}'];
+        foreach ($frames as $frame) {
             $trace .= "\n\tat " . ($frame['class'] ?? '')
                 . ($frame['type'] ?? '') . $frame['function']
-                . '(' . basename($frame['file'] ?? '?')
-                . ':' . ($frame['line'] ?? 0) . ')';
+                . '(' . basename($file ?? '?') . ':' . ($line ?? 0) . ')';
+            $file = $frame['file'] ?? null;
+            $line = $frame['line'] ?? null;
+        }
+        $cause = $error->getPrevious();
+        if ($cause !== null) {
+            $trace .= "\nCaused by: " . self::stackTrace(
+                $cause,
+                self::redactText($cause->getMessage())
+            );
         }
         return $trace;
     }
