@@ -197,9 +197,10 @@ CakeLog::config('error', array(
 	'file' => 'error',
 ));
 
-// Traces, logs and metrics over OTLP, when the OpenTelemetry SDK is installed and switched on
-// in the environment or in php.ini
-$otel = getenv('OTEL_PHP_AUTOLOAD_ENABLED') ?: get_cfg_var('OTEL_PHP_AUTOLOAD_ENABLED');
+// Traces, logs and metrics over OTLP, when the OpenTelemetry SDK is
+// installed and switched on in the environment or in php.ini
+$otel = getenv('OTEL_PHP_AUTOLOAD_ENABLED')
+	?: get_cfg_var('OTEL_PHP_AUTOLOAD_ENABLED');
 if (strtolower((string)$otel) === 'true') {
 	CakePlugin::load('OpenTelemetry', array('bootstrap' => true));
 }

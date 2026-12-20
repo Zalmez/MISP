@@ -24,6 +24,10 @@ class OtelDispatcher extends DispatcherFilter
     const IDENTIFIER = '/^(?:\d{1,19}'
         . '|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i';
 
+    // A named parameter as MISP spells them; other text before a colon is
+    // part of an argument
+    const NAME = '/^[a-z][a-z0-9_]{0,63}$/i';
+
     // The default boundaries of the SDK are meant for milliseconds
     const DURATION_BUCKETS = [
         0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2,
@@ -212,9 +216,10 @@ class OtelDispatcher extends DispatcherFilter
      * ends, so a class that is not there was never dispatched to.
      *
      * @param array $params Routing parameters of the request
+     * @param string $base Class every controller extends
      * @return string|null Null when no action was routed to
      */
-    public static function route(array $params)
+    public static function route(array $params, $base = 'Controller')
     {
         $name = $params['controller'] ?? null;
         $action = $params['action'] ?? null;
@@ -224,7 +229,7 @@ class OtelDispatcher extends DispatcherFilter
         $class = Inflector::camelize($name) . 'Controller';
         if (
             !class_exists($class, false) ||
-            !is_subclass_of($class, 'Controller')
+            !is_subclass_of($class, $base)
         ) {
             return null;
         }
@@ -235,7 +240,7 @@ class OtelDispatcher extends DispatcherFilter
         $action = $controller->getMethod($action);
         if (
             !$action->isPublic() || $action->name[0] === '_' ||
-            method_exists('Controller', $action->name)
+            method_exists($base, $action->name)
         ) {
             return null;
         }
@@ -268,8 +273,9 @@ class OtelDispatcher extends DispatcherFilter
             $route .= '/' . self::argument($argument);
         }
         foreach ((array)($params['named'] ?? []) as $name => $argument) {
-            $route .= '/' . substr((string)$name, 0, 64) . ':'
-                . self::argument($argument);
+            $route .= '/' . (preg_match(self::NAME, (string)$name) ?
+                $name . ':' . self::argument($argument) :
+                '{redacted}:{redacted}');
         }
         return $route;
     }

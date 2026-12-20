@@ -28,16 +28,15 @@ if (!class_exists('DispatcherFilter', false)) {
     {
     }
 }
-if (!class_exists('Controller', false)) {
-    class Controller
+// Other tests define a Controller of their own, without its methods
+class OtelTestBaseController
+{
+    public function redirect()
     {
-        public function redirect()
-        {
-        }
     }
 }
 
-class OtelTestEventsController extends Controller
+class OtelTestEventsController extends OtelTestBaseController
 {
     public function view($id = null)
     {
@@ -56,7 +55,7 @@ class OtelTestEventsController extends Controller
     }
 }
 
-abstract class OtelTestAbstractController extends Controller
+abstract class OtelTestAbstractController extends OtelTestBaseController
 {
     public function index()
     {
@@ -68,6 +67,25 @@ require_once __DIR__ . '/../Plugin/OpenTelemetry/Routing/Filter/OtelDispatcher.p
 
 class OpenTelemetryPluginTest extends TestCase
 {
+    private static function route(array $params)
+    {
+        return OtelDispatcher::route($params, 'OtelTestBaseController');
+    }
+
+    public function testPathKeepsOnlyTheNameOfANamedParameter(): void
+    {
+        $this->assertSame(
+            '/events/index/{redacted}:{redacted}/{redacted}:{redacted}'
+            . '/limit:10/searchall:{redacted}',
+            OtelDispatcher::path('/x', ['named' => [
+                'evil.example.com' => '8080',
+                'user@example.com' => 'hunter2',
+                'limit' => '10',
+                'searchall' => 'secret',
+            ]], '/events/index')
+        );
+    }
+
     public function testSeverityFollowsTheSyslogOrder(): void
     {
         $levels = [
@@ -90,7 +108,7 @@ class OpenTelemetryPluginTest extends TestCase
 
     public function testRouteOfARoutedRequest(): void
     {
-        $this->assertSame('/otel_test_events/view', OtelDispatcher::route([
+        $this->assertSame('/otel_test_events/view', self::route([
             'plugin' => null,
             'controller' => 'otel_test_events',
             'action' => 'view',
@@ -98,7 +116,7 @@ class OpenTelemetryPluginTest extends TestCase
         ]));
         $this->assertSame(
             '/assets/otel_test_events/view',
-            OtelDispatcher::route([
+            self::route([
                 'plugin' => 'assets',
                 'controller' => 'otel_test_events',
                 'action' => 'view',
@@ -108,7 +126,7 @@ class OpenTelemetryPluginTest extends TestCase
 
     public function testRouteIsSpelledAsDeclared(): void
     {
-        $this->assertSame('/otel_test_events/view', OtelDispatcher::route([
+        $this->assertSame('/otel_test_events/view', self::route([
             'controller' => 'OtelTestEvents',
             'action' => 'VIEW',
         ]));
@@ -116,8 +134,8 @@ class OpenTelemetryPluginTest extends TestCase
 
     public function testNoRouteBeforeRouting(): void
     {
-        $this->assertNull(OtelDispatcher::route([]));
-        $this->assertNull(OtelDispatcher::route(['controller' => 'events']));
+        $this->assertNull(self::route([]));
+        $this->assertNull(self::route(['controller' => 'events']));
     }
 
     public function testNoRouteWithoutAnAction(): void
@@ -125,19 +143,19 @@ class OpenTelemetryPluginTest extends TestCase
         $controller = 'otel_test_events';
         foreach (['nosuch', '_hidden', 'guarded', 'redirect'] as $action) {
             $this->assertNull(
-                OtelDispatcher::route(compact('controller', 'action')),
+                self::route(compact('controller', 'action')),
                 $action
             );
         }
-        $this->assertNull(OtelDispatcher::route([
+        $this->assertNull(self::route([
             'controller' => 'wp-login.php',
             'action' => 'index',
         ]));
-        $this->assertNull(OtelDispatcher::route([
+        $this->assertNull(self::route([
             'controller' => 'otel_test_abstract',
             'action' => 'index',
         ]));
-        $this->assertNull(OtelDispatcher::route([
+        $this->assertNull(self::route([
             'controller' => 'otel_dispatcher_filter',
             'action' => 'beforeDispatch',
         ]));

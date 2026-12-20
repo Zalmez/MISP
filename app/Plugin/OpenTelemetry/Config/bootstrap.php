@@ -14,17 +14,25 @@ Configure::write('Dispatcher.filters', $filters);
 
 // An uncaught error is part of the request it ended. Its message is left
 // out: that goes to the log, with whatever data it carries
+App::uses('TraceTool', 'Tools');
 $handler = Configure::read('Exception.handler');
 if (is_callable($handler)) {
     Configure::write(
         'Exception.handler',
         static function ($exception) use ($handler) {
-            $code = $exception instanceof CakeException ?
-                (int)$exception->getCode() : 500;
-            if ($code < 400 || $code >= 500) {
+            $code = (int)$exception->getCode();
+            if (
+                $exception instanceof PDOException ||
+                $code < 400 || $code >= 500
+            ) {
+                $class = get_class($exception);
                 $span = \OpenTelemetry\API\Trace\Span::getCurrent();
                 $span->recordException($exception, [
-                    'exception.message' => get_class($exception),
+                    'exception.message' => $class,
+                    'exception.stacktrace' => TraceTool::stackTrace(
+                        $exception,
+                        $class
+                    ),
                 ]);
                 $span->setStatus(
                     \OpenTelemetry\API\Trace\StatusCode::STATUS_ERROR
