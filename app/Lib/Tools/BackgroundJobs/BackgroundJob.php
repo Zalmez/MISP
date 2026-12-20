@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/TraceTool.php';
+
 class BackgroundJob implements JsonSerializable
 {
     const
@@ -75,6 +77,15 @@ class BackgroundJob implements JsonSerializable
             2 => ["pipe", "w"], // stderr
         ];
 
+        $trace = $this->metadata['trace'] ?? [];
+        // On top of the worker's environment, which carries the settings
+        // given as MISP_SETTING_* variables
+        $environment = array_merge(
+            getenv(),
+            TraceTool::environment(is_array($trace) ? $trace : []),
+            ['BACKGROUND_JOB_ID' => $this->id]
+        );
+
         $process = proc_open(
             array_merge(
                 [
@@ -86,7 +97,7 @@ class BackgroundJob implements JsonSerializable
             $descriptorSpec,
             $pipes,
             null,
-            ['BACKGROUND_JOB_ID' => $this->id]
+            $environment
         );
 
         $this->pool($process, $pipes, $runningCallback);

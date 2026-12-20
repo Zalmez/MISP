@@ -1,0 +1,144 @@
+<?php
+
+/**
+ * Distributed tracing for the code paths that leave the current process:
+ * outgoing HTTP requests, background jobs and child processes. Everything
+ * here does nothing unless the OpenTelemetry API is installed.
+ */
+class TraceTool
+{
+    /** @var bool|null */
+    private static $enabled;
+
+    /**
+     * @return bool
+     */
+    public static function enabled()
+    {
+        if (self::$enabled === null) {
+            self::$enabled = class_exists('OpenTelemetry\API\Globals');
+        }
+        return self::$enabled;
+    }
+
+    /**
+     * @return array W3C trace context headers of the current span, if any
+     */
+    public static function carrier()
+    {
+        $carrier = [];
+        if (self::enabled()) {
+            \OpenTelemetry\API\Globals::propagator()->inject($carrier);
+        }
+        return $carrier;
+    }
+
+    /**
+     * @param array $carrier
+     * @return array Environment variables that hand the context to a child
+     */
+    public static function environment(array $carrier)
+    {
+        $environment = [];
+        foreach (['traceparent', 'tracestate'] as $header) {
+            if (isset($carrier[$header]) && is_string($carrier[$header])) {
+                $environment[strtoupper($header)] = $carrier[$header];
+            }
+        }
+        return $environment;
+    }
+
+    /**
+     * @return array|null Environment of a child process that continues the
+     *                    current trace; null leaves the environment as it is
+     */
+    public static function childEnvironment()
+    {
+        $trace = self::environment(self::carrier());
+        return $trace ? array_merge(getenv(), $trace) : null;
+    }
+
+    /**
+     * @return array Trace context this process was started with
+     */
+    public static function inheritedCarrier()
+    {
+        $carrier = [];
+        foreach (['traceparent', 'tracestate'] as $header) {
+            $value = getenv(strtoupper($header));
+            if ($value !== false && $value !== '') {
+                $carrier[$header] = $value;
+            }
+        }
+        return $carrier;
+    }
+
+    /**
+     * Starts a span and makes it the current one.
+     *
+     * @param string $name
+     * @param string $kind internal, client or consumer
+     * @param array $attributes
+     * @param array|null $parent Carrier of a remote parent, instead of the
+     *                           current span
+     * @return callable Ends the span: fn(array $attributes = [],
+     *                  ?Throwable $error = null, ?string $name = null)
+     */
+    public static function start($name, $kind = 'internal', array $attributes = [], $parent = null)
+    {
+        if (!self::enabled()) {
+            return static function () {
+            };
+        }
+
+        $kinds = [
+            'client' => \OpenTelemetry\API\Trace\SpanKind::KIND_CLIENT,
+            'consumer' => \OpenTelemetry\API\Trace\SpanKind::KIND_CONSUMER,
+        ];
+        $builder = \OpenTelemetry\API\Globals::tracerProvider()
+            ->getTracer('misp')
+            ->spanBuilder($name)
+            ->setSpanKind($kinds[$kind] ?? \OpenTelemetry\API\Trace\SpanKind::KIND_INTERNAL)
+            ->setAttributes($attributes);
+        if ($parent !== null) {
+            $builder->setParent(
+                \OpenTelemetry\API\Globals::propagator()->extract($parent)
+            );
+        }
+        $span = $builder->startSpan();
+        $scope = $span->activate();
+
+        return static function (array $attributes = [], $error = null, $name = null) use ($span, $scope) {
+            $span->setAttributes($attributes);
+            if ($name !== null) {
+                $span->updateName($name);
+            }
+            if ($error !== null) {
+                $span->recordException($error);
+                $span->setStatus(
+                    \OpenTelemetry\API\Trace\StatusCode::STATUS_ERROR,
+                    $error->getMessage()
+                );
+            }
+            $scope->detach();
+            $span->end();
+        };
+    }
+
+    /**
+     * @param string $url
+     * @return string The URL without credentials, query string and fragment
+     */
+    public static function redactUrl($url)
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['host'])) {
+            return '';
+        }
+        $redacted = ($parts['scheme'] ?? 'http') . '://' . $parts['host'];
+        if (isset($parts['port'])) {
+            $redacted .= ':' . $parts['port'];
+        }
+        return $redacted . ($parts['path'] ?? '/');
+    }
+}

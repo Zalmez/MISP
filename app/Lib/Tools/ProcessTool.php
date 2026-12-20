@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/TraceTool.php';
+
 class ProcessException extends Exception
 {
     /** @var string */
@@ -64,9 +66,9 @@ class ProcessTool
                 $temp[] = $part;
             }
             $command_stringified = implode(' ', $temp);
-            $process = proc_open($command_stringified, $descriptorSpec, $pipes, $cwd);
+            $process = proc_open($command_stringified, $descriptorSpec, $pipes, $cwd, TraceTool::childEnvironment());
         } else {
-            $process = proc_open($command, $descriptorSpec, $pipes, $cwd);
+            $process = proc_open($command, $descriptorSpec, $pipes, $cwd, TraceTool::childEnvironment());
         }
         if (!$process) {
             $commandForException = self::commandFormat($command);

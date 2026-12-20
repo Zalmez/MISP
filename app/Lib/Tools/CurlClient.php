@@ -1,6 +1,7 @@
 <?php
 App::uses('HttpSocketExtended', 'Tools');
 App::uses('DecompressTool', 'Tools');
+require_once __DIR__ . '/TraceTool.php';
 
 class CurlClient extends HttpSocketExtended
 {
@@ -321,6 +322,36 @@ class CurlClient extends HttpSocketExtended
      * @return HttpSocketResponseExtended
      */
     private function internalRequest($method, $url, $query, $request, $redirectsFollowed = 0)
+    {
+        if (!TraceTool::enabled()) {
+            return $this->sendRequest($method, $url, $query, $request, $redirectsFollowed);
+        }
+
+        $endSpan = TraceTool::start($method, 'client', [
+            'http.request.method' => $method,
+            'url.full' => TraceTool::redactUrl((string)$url),
+            'server.address' => (string)parse_url((string)$url, PHP_URL_HOST),
+        ]);
+        $request['header'] = TraceTool::carrier() + ($request['header'] ?? []);
+        try {
+            $response = $this->sendRequest($method, $url, $query, $request, $redirectsFollowed);
+        } catch (Exception $e) {
+            $endSpan([], $e);
+            throw $e;
+        }
+        $endSpan(['http.response.status_code' => (int)$response->code]);
+        return $response;
+    }
+
+    /**
+     * @param string $method
+     * @param string $url
+     * @param array|string $query
+     * @param array $request
+     * @param int $redirectsFollowed
+     * @return HttpSocketResponseExtended
+     */
+    private function sendRequest($method, $url, $query, $request, $redirectsFollowed)
     {
         if (empty($url)) {
             throw new InvalidArgumentException("No URL provided.");

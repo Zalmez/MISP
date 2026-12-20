@@ -19,6 +19,7 @@
 App::uses('AppModel', 'Model');
 App::uses('BackgroundJobsTool', 'Tools');
 App::uses('BenchmarkTool', 'Tools');
+App::uses('TraceTool', 'Tools');
 
 
 /**
@@ -54,7 +55,30 @@ abstract class AppShell extends Shell
                 ]);
             });
         }
+        $this->continueTrace();
         parent::initialize();
+    }
+
+    /**
+     * A command started by a traced request or job runs as a span of that
+     * trace. One started by hand stays untraced.
+     */
+    private function continueTrace()
+    {
+        $parent = TraceTool::inheritedCarrier();
+        if (!$parent) {
+            return;
+        }
+        $jobId = getenv('BACKGROUND_JOB_ID');
+        $endSpan = TraceTool::start(
+            'cake ' . $this->name,
+            $jobId === false ? 'internal' : 'consumer',
+            $jobId === false ? [] : ['misp.background_job.id' => $jobId],
+            $parent
+        );
+        register_shutdown_function(function () use ($endSpan) {
+            $endSpan([], null, trim('cake ' . $this->name . ' ' . $this->command));
+        });
     }
 
     public function perform()
