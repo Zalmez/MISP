@@ -106,8 +106,12 @@ class TraceTool
      *                  Throwable|string|null $error = null,
      *                  ?string $name = null)
      */
-    public static function start($name, $kind = 'internal', array $attributes = [], $parent = null)
-    {
+    public static function start(
+        $name,
+        $kind = 'internal',
+        array $attributes = [],
+        $parent = null
+    ) {
         if (!self::enabled()) {
             return static function () {
             };
@@ -116,11 +120,12 @@ class TraceTool
         $kinds = [
             'client' => \OpenTelemetry\API\Trace\SpanKind::KIND_CLIENT,
             'consumer' => \OpenTelemetry\API\Trace\SpanKind::KIND_CONSUMER,
+            'internal' => \OpenTelemetry\API\Trace\SpanKind::KIND_INTERNAL,
         ];
         $builder = \OpenTelemetry\API\Globals::tracerProvider()
             ->getTracer('misp')
             ->spanBuilder($name)
-            ->setSpanKind($kinds[$kind] ?? \OpenTelemetry\API\Trace\SpanKind::KIND_INTERNAL)
+            ->setSpanKind($kinds[$kind] ?? $kinds['internal'])
             ->setAttributes($attributes);
         if ($parent !== null) {
             $builder->setParent(
@@ -130,14 +135,29 @@ class TraceTool
         $span = $builder->startSpan();
         $scope = $span->activate();
 
-        return static function (array $attributes = [], $error = null, $name = null) use ($span, $scope) {
+        return static function (
+            array $attributes = [],
+            $error = null,
+            $name = null
+        ) use (
+            $span,
+            $scope
+        ) {
             $span->setAttributes($attributes);
             if ($name !== null) {
                 $span->updateName($name);
             }
             if ($error instanceof Throwable) {
-                $span->recordException($error);
-                $error = $error->getMessage();
+                $message = self::redactText($error->getMessage());
+                $span->recordException($error, [
+                    'exception.message' => $message,
+                    'exception.stacktrace' => self::stackTrace(
+                        $error,
+                        $message
+                    ),
+                ]);
+                $span->setAttribute('error.type', get_class($error));
+                $error = $message;
             }
             if ($error !== null) {
                 $span->setStatus(
@@ -174,7 +194,8 @@ class TraceTool
 
     /**
      * @param string $url
-     * @return string The URL without credentials, query string and fragment
+     * @return string The URL without credentials, query string, fragment
+     *                and path segments that look like a token
      */
     public static function redactUrl($url)
     {
@@ -186,6 +207,63 @@ class TraceTool
         if (isset($parts['port'])) {
             $redacted .= ':' . $parts['port'];
         }
-        return $redacted . ($parts['path'] ?? '/');
+        $segments = explode('/', $parts['path'] ?? '/');
+        foreach ($segments as $i => $segment) {
+            if (self::looksLikeToken($segment)) {
+                $segments[$i] = '{redacted}';
+            }
+        }
+        return $redacted . implode('/', $segments);
+    }
+
+    /**
+     * @param string $text
+     * @return string The text with every URL in it redacted
+     */
+    public static function redactText($text)
+    {
+        return preg_replace_callback(
+            '~\bhttps?://[^\s"\'<>]+~i',
+            static function (array $match) {
+                $url = rtrim($match[0], '.,;)');
+                return self::redactUrl($url)
+                    . substr($match[0], strlen($url));
+            },
+            (string)$text
+        );
+    }
+
+    /**
+     * @param string $segment Part of a URL path
+     * @return bool True for 20 or more characters that mix letters and
+     *              digits and are not a UUID
+     */
+    private static function looksLikeToken($segment)
+    {
+        $name = preg_replace('/\.[a-z0-9]{1,5}$/i', '', $segment);
+        $uuid = '/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i';
+        if (strlen($name) < 20 || preg_match($uuid, $name)) {
+            return false;
+        }
+        return preg_match('/[a-z]/i', $name) && preg_match('/\d/', $name);
+    }
+
+    /**
+     * The stack trace the SDK records starts with the unredacted message.
+     *
+     * @param Throwable $error
+     * @param string $message
+     * @return string
+     */
+    private static function stackTrace($error, $message)
+    {
+        $trace = get_class($error) . ': ' . $message;
+        foreach ($error->getTrace() as $frame) {
+            $trace .= "\n\tat " . ($frame['class'] ?? '')
+                . ($frame['type'] ?? '') . $frame['function']
+                . '(' . basename($frame['file'] ?? '?')
+                . ':' . ($frame['line'] ?? 0) . ')';
+        }
+        return $trace;
     }
 }

@@ -11,7 +11,8 @@ require_once __DIR__ . '/../Lib/Tools/TraceTool.php';
 
 class TraceToolTest extends TestCase
 {
-    const TRACEPARENT = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+    const TRACEPARENT = '00-0af7651916cd43dd8448eb211c80319c'
+        . '-b7ad6b7169203331-01';
 
     protected function setUp(): void
     {
@@ -70,10 +71,45 @@ class TraceToolTest extends TestCase
     {
         $this->assertSame(
             'https://misp.example:8443/events/index',
-            TraceTool::redactUrl('https://user:pass@misp.example:8443/events/index?key=secret#top')
+            TraceTool::redactUrl(
+                'https://user:pass@misp.example:8443/events/index?key=s#top'
+            )
         );
-        $this->assertSame('http://misp.example/', TraceTool::redactUrl('http://misp.example'));
+        $this->assertSame(
+            'http://misp.example/',
+            TraceTool::redactUrl('http://misp.example')
+        );
         $this->assertSame('', TraceTool::redactUrl('not a url'));
+    }
+
+    public function testRedactUrlDropsWhatLooksLikeAToken(): void
+    {
+        $key = 'tlryf2HRLbV9eEG4uOL8mhXpEohhcXQdAbmyUrQS';
+        $uuid = '5f1c2a7e-0b1c-4d2e-9f3a-0a1b2c3d4e5f';
+        $this->assertSame(
+            'https://misp.example/attributes/downloadAttachment/{redacted}/12',
+            TraceTool::redactUrl(
+                "https://misp.example/attributes/downloadAttachment/$key/12"
+            )
+        );
+        $this->assertSame(
+            "https://misp.example/events/view/$uuid",
+            TraceTool::redactUrl("https://misp.example/events/view/$uuid")
+        );
+    }
+
+    public function testRedactTextRedactsEveryUrl(): void
+    {
+        $this->assertSame(
+            'Refused to follow the redirect from https://a.example/feed'
+            . ' to http://b.example/x.',
+            TraceTool::redactText(
+                'Refused to follow the redirect from'
+                . ' https://user:pw@a.example/feed?key=secret'
+                . ' to http://b.example/x?token=1.'
+            )
+        );
+        $this->assertSame('no url here', TraceTool::redactText('no url here'));
     }
 
     public function testWithoutTheApiNothingIsTraced(): void
